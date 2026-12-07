@@ -38,23 +38,23 @@ class SettingsStorage(private val context: Context) {
     private val keyStatus = stringPreferencesKey("filter_status")
     private val keyDarkTheme = booleanPreferencesKey("dark_mode")
 
-    val filterPreferencesFlow: Flow< FilterPreferences > = context.settingsDataStore.data.map { prefs ->
+    val filterPreferencesFlow: Flow<FilterPreferences> = context.settingsDataStore.data.map { prefs ->
         FilterPreferences(
-            categoryFilter = prefs[keyCategory] ?: "ALL",
-            priorityFilter = prefs[keyPriority] ?: "ALL",
-            statusFilter = prefs[keyStatus] ?: "ALL"
+            categoryFilter = prefs[keyCategory]?.takeIf { it.isNotBlank() } ?: "ALL",
+            priorityFilter = prefs[keyPriority]?.takeIf { it.isNotBlank() } ?: "ALL",
+            statusFilter = prefs[keyStatus]?.takeIf { it.isNotBlank() } ?: "ALL"
         )
     }
 
-    val darkThemeFlow: Flow< Boolean? > = context.settingsDataStore.data.map { prefs ->
+    val darkThemeFlow: Flow<Boolean?> = context.settingsDataStore.data.map { prefs ->
         prefs[keyDarkTheme]
     }
 
     suspend fun saveFilters(category: String, priority: String, status: String) {
         context.settingsDataStore.edit { prefs ->
-            prefs[keyCategory] = category
-            prefs[keyPriority] = priority
-            prefs[keyStatus] = status
+            prefs[keyCategory] = category.ifBlank { "ALL" }
+            prefs[keyPriority] = priority.ifBlank { "ALL" }
+            prefs[keyStatus] = status.ifBlank { "ALL" }
         }
     }
 
@@ -69,7 +69,7 @@ class TicketRepository(
     private val dao: TicketDao,
     private val appContext: Context? = null
 ) {
-    fun observeTickets(): Flow< List< TicketEntity > > = dao.observeAll()
+    fun observeTickets(): Flow<List<TicketEntity>> = dao.observeAll()
 
     suspend fun getTicketById(id: String): TicketEntity? = dao.getById(id)
 
@@ -79,7 +79,7 @@ class TicketRepository(
         description = TicketValidator.sanitizeInput(ticket.description, TicketValidator.MAX_DESCRIPTION_LENGTH, allowNewLines = true).trim()
     )
 
-    suspend fun saveDraft(ticket: TicketEntity): Result< Unit > = runCatching {
+    suspend fun saveDraft(ticket: TicketEntity): Result<Unit> = runCatching {
         if (ticket.statusEnum() != TicketStatus.DRAFT) {
             error("Редактировать можно только черновик")
         }
@@ -87,7 +87,7 @@ class TicketRepository(
         dao.upsert(safeTicket)
     }
 
-    suspend fun submitTicket(ticket: TicketEntity): Result< Unit > = runCatching {
+    suspend fun submitTicket(ticket: TicketEntity): Result<Unit> = runCatching {
         if (ticket.statusEnum() != TicketStatus.DRAFT) {
             error("Отправить в работу можно только черновик")
         }
@@ -105,7 +105,7 @@ class TicketRepository(
         dao.upsert(safeTicket.copy(status = TicketStatus.NEW.name))
     }
 
-    suspend fun advanceStatus(ticketId: String): Result< TicketStatus > = runCatching {
+    suspend fun advanceStatus(ticketId: String): Result<TicketStatus> = runCatching {
         val current = dao.getById(ticketId) ?: error("Заявка не найдена")
         if (current.statusEnum() == TicketStatus.DRAFT) {
             error("Сначала заполните и отправьте черновик")
@@ -115,7 +115,7 @@ class TicketRepository(
         next
     }
 
-    suspend fun deleteDraft(ticketId: String): Result< Unit > = runCatching {
+    suspend fun deleteDraft(ticketId: String): Result<Unit> = runCatching {
         val current = dao.getById(ticketId) ?: error("Заявка не найдена")
         if (!current.canEditOrDelete()) {
             error("Удалять можно только черновики")
@@ -127,12 +127,12 @@ class TicketRepository(
     }
 
     fun filterTickets(
-        tickets: List< TicketEntity >,
+        tickets: List<TicketEntity>,
         query: String,
         categoryFilter: String,
         priorityFilter: String,
         statusFilter: String
-    ): List< TicketEntity > {
+    ): List<TicketEntity> {
         val q = TicketValidator.sanitizeInput(query, TicketValidator.MAX_TITLE_LENGTH, allowNewLines = false)
             .trim()
             .lowercase()
@@ -140,14 +140,14 @@ class TicketRepository(
             val matchesQuery = q.isEmpty() ||
                     item.title.lowercase().contains(q) ||
                     item.cabinet.lowercase().contains(q)
-            val matchesCategory = categoryFilter == "ALL" || item.category == categoryFilter
-            val matchesPriority = priorityFilter == "ALL" || item.priority == priorityFilter
-            val matchesStatus = statusFilter == "ALL" || item.status == statusFilter
+            val matchesCategory = categoryFilter.isBlank() || categoryFilter == "ALL" || item.category == categoryFilter
+            val matchesPriority = priorityFilter.isBlank() || priorityFilter == "ALL" || item.priority == priorityFilter
+            val matchesStatus = statusFilter.isBlank() || statusFilter == "ALL" || item.status == statusFilter
             matchesQuery && matchesCategory && matchesPriority && matchesStatus
         }
     }
 
-    suspend fun exportTicketsToExcel(uri: Uri): Result< Int > = withContext(Dispatchers.IO) {
+    suspend fun exportTicketsToExcel(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val ctx = appContext ?: error("Контекст приложения недоступен")
             val tickets = dao.observeAll().first()
@@ -180,7 +180,7 @@ class TicketRepository(
         }
     }
 
-    suspend fun copyPhotoToInternalStorage(uri: Uri): Result< String > = withContext(Dispatchers.IO) {
+    suspend fun copyPhotoToInternalStorage(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val ctx = appContext ?: error("Контекст приложения недоступен")
             val mimeType = ctx.contentResolver.getType(uri)?.lowercase() ?: ""
@@ -223,12 +223,11 @@ class TicketRepository(
                 destFile.delete()
                 error("Файл повреждён или не является статичным изображением")
             }
-
             destFile.absolutePath
         }
     }
+    suspend fun saveRenderedBitmap(bitmap: Bitmap): Result<String> = withContext(Dispatchers.IO) {
 
-    suspend fun saveRenderedBitmap(bitmap: Bitmap): Result< String > = withContext(Dispatchers.IO) {
         runCatching {
             val ctx = appContext ?: error("Контекст недоступен")
             val photosDir = File(ctx.filesDir, "ticket_photos").apply { mkdirs() }
@@ -239,7 +238,8 @@ class TicketRepository(
             destFile.absolutePath
         }
     }
-    suspend fun exportPhotoToGallery(sourcePath: String): Result< Unit > = withContext(Dispatchers.IO) {
+    suspend fun exportPhotoToGallery(sourcePath: String): Result<Unit> = withContext(Dispatchers.IO) {
+
         runCatching {
             val ctx = appContext ?: error("Контекст недоступен")
             val sourceFile = File(sourcePath)
